@@ -57,6 +57,9 @@ struct PanelSettings {
         static let keepsInScreen = "keepPanelsInScreen"
         static let mirrorsCandidates = "mirrorCandidates"
         static let ripples = "panelRipples"
+        static let flickAutoShow = "flickAutoShow"
+        static let flickAutoHide = "flickAutoHide"
+        static let enablesElectronApps = "enableElectronApps"
         static func origin(_ panel: PanelID) -> String { "panelOrigin.\(panel.rawValue)" }
         static func scale(_ panel: PanelID) -> String { "panelScale.\(panel.rawValue)" }
         static func opacity(_ panel: PanelID) -> String { "panelOpacity.\(panel.rawValue)" }
@@ -100,6 +103,24 @@ struct PanelSettings {
     var ripples: Bool {
         get { defaults.object(forKey: Key.ripples) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Key.ripples) }
+    }
+
+    /// 文字入力欄にフォーカスするとフリックパネルを出す。
+    var flickAutoShow: Bool {
+        get { defaults.object(forKey: Key.flickAutoShow) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Key.flickAutoShow) }
+    }
+
+    /// 文字入力欄から外れるとフリックパネルを隠す。
+    var flickAutoHide: Bool {
+        get { defaults.bool(forKey: Key.flickAutoHide) }
+        nonmutating set { defaults.set(newValue, forKey: Key.flickAutoHide) }
+    }
+
+    /// Electron アプリに、入力欄を判定できるようアクセシビリティの属性を設定する。
+    var enablesElectronApps: Bool {
+        get { defaults.object(forKey: Key.enablesElectronApps) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Key.enablesElectronApps) }
     }
 
     var corners: Set<ScreenCorner> {

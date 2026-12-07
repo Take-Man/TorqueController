@@ -3,13 +3,6 @@ import Foundation
 import Testing
 @testable import TorqueController
 
-private func makeSettings() -> PanelSettings {
-    let name = "torque-test-\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: name)!
-    defaults.removePersistentDomain(forName: name)
-    return PanelSettings(defaults: defaults)
-}
-
 @Test func defaultsAreBottomRightHalfSecondAndUnscaled() {
     let settings = makeSettings()
     #expect(settings.corners == [.bottomRight])
@@ -96,7 +89,7 @@ private func makeSettings() -> PanelSettings {
 
 @MainActor @Test func gripMenuChangesOnlyThatPanelAndMarksCurrentValue() throws {
     let settings = makeSettings()
-    let delegate = AppDelegate(settings: settings)
+    let delegate = AppDelegate(model: makeModel(settings))
 
     var menu = delegate.makePanelMenu(for: .flick)
     #expect(menu.items.map(\.title) == ["不透明度", "倍率"])
@@ -117,30 +110,16 @@ private func makeSettings() -> PanelSettings {
     #expect(checked(in: delegate.makePanelMenu(for: .compact).items[0]) == ["100%"])
 }
 
-@MainActor @Test func appMenuHasOpacityForEachPanelAndQuit() throws {
-    let settings = makeSettings()
-    settings.setOpacity(0.75, of: .qwerty)
-    let menu = AppDelegate(settings: settings).makeAppMenu()
-    let opacity = try #require(menu.item(withTitle: "不透明度"))
-    #expect(menu.item(withTitle: "倍率") != nil)
-    #expect(opacity.submenu?.items.map(\.title) == ["コンパクト", "フリック", "QWERTY"])
-    #expect(checked(in: opacity.submenu?.item(withTitle: "QWERTY")) == ["75%"])
+@MainActor @Test func appMenuHasOnlyPanelsRipplesSettingsAndQuit() throws {
+    let menu = AppDelegate(model: makeModel()).makeAppMenu()
+    // 問題の項目は環境で変わるので、全パネルの項目から後を比べる
+    let start = try #require(menu.items.firstIndex { $0.title == "全パネルを隠す" })
+    #expect(menu.items[start...].filter { !$0.isSeparatorItem }.map(\.title) == [
+        "全パネルを隠す", "波紋", "設定…", "TorqueController を終了",
+    ])
+    #expect(menu.items.filter(\.isSectionHeader).isEmpty)
     let quit = try #require(menu.item(withTitle: "TorqueController を終了"))
     #expect(quit.action == #selector(NSApplication.terminate(_:)))
-}
-
-@MainActor @Test func appMenuIsGroupedIntoSectionsInOrder() {
-    let menu = AppDelegate(settings: makeSettings()).makeAppMenu()
-    #expect(menu.items.filter(\.isSectionHeader).map(\.title) == ["全パネル", "配置と外観", "フリックパネル", "ショートカット"])
-    // 問題の項目は環境で変わるので、最初の見出しから後を比べる
-    let start = menu.items.firstIndex(where: \.isSectionHeader) ?? 0
-    #expect(menu.items[start...].filter { !$0.isSeparatorItem && !$0.isSectionHeader }.map(\.title) == [
-        "全パネルを隠す", "切り替える隅", "隅に置く時間",
-        "不透明度", "倍率", "波紋", "画面内に収める", "位置を初期に戻す",
-        "自動で表示", "自動で隠す", "Electron アプリも判定", "隠れる候補を左右反転",
-        "設定を開く…", "設定を読み直す",
-        "TorqueController を終了",
-    ])
 }
 
 @MainActor @Test func rightClickGoesToHandlerAndNotToKeys() throws {
@@ -246,15 +225,14 @@ private func makeSettings() -> PanelSettings {
 
 @MainActor @Test func rippleMenuItemTogglesAndSaves() throws {
     let settings = makeSettings()
-    let delegate = AppDelegate(settings: settings)
+    let delegate = AppDelegate(model: makeModel(settings))
     let menu = delegate.makeAppMenu()
     let item = try #require(menu.items.first { $0.title == "波紋" })
     #expect(item.state == .on)
     let index = try #require(menu.items.firstIndex(of: item))
-    let header = try #require(menu.items[..<index].last { $0.isSectionHeader })
-    #expect(header.title == "配置と外観")
     menu.performActionForItem(at: index)
     #expect(!settings.ripples)
+    #expect(!delegate.model.ripples)
     #expect(delegate.makeAppMenu().items.first { $0.title == "波紋" }?.state == .off)
 }
 

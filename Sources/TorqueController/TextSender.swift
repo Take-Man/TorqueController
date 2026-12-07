@@ -44,6 +44,13 @@ enum TextSender {
         post(virtualKey: code, unicode: nil, modifiers: modifiers)
     }
 
+    static func send(_ shortcut: Shortcut) {
+        switch shortcut.key {
+        case .character(let character): send(character: character, modifiers: shortcut.modifiers)
+        case .named(let key): send(key, modifiers: shortcut.modifiers)
+        }
+    }
+
     /// 修飾キー単体を送る。常に左側のキーコードで、押して離すまでを1組で送る。
     static func send(modifier: Modifier) {
         post(virtualKey: nil, unicode: nil, modifiers: [modifier])

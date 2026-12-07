@@ -32,6 +32,19 @@ enum Modifier: CaseIterable, Hashable {
         }
     }
 
+    /// macOS のメニューでの並び。
+    static let menuOrder: [Modifier] = [.control, .option, .shift, .command]
+
+    /// 設定ファイルでの名前。
+    var name: String {
+        switch self {
+        case .command: "command"
+        case .shift: "shift"
+        case .option: "option"
+        case .control: "control"
+        }
+    }
+
     init?(name: String) {
         switch name {
         case "command", "cmd": self = .command
@@ -43,19 +56,103 @@ enum Modifier: CaseIterable, Hashable {
     }
 }
 
-/// 設定済みのショートカット。修飾キーの組み合わせは順序なしで等価に扱う。key は小文字の1文字。
+/// ショートカットのキー。QWERTY パネルの文字(シフトなしの元の文字)か、名前のあるキー。
+enum ShortcutKey: Hashable {
+    case character(String)
+    case named(TextSender.Key)
+
+    /// 設定ファイルでの名前。
+    private static let names: [(String, TextSender.Key)] = [
+        ("escape", .escape), ("delete", .delete), ("return", .enter), ("tab", .tab), ("space", .space),
+        ("left", .leftArrow), ("right", .rightArrow), ("up", .upArrow), ("down", .downArrow),
+    ]
+
+    /// 設定ファイルの書き方から作る。小文字の1文字か、名前。
+    init?(text: String) {
+        if let (_, key) = Self.names.first(where: { $0.0 == text }) {
+            self = .named(key)
+        } else if text.count == 1, text != "+", !text.contains(where: \.isWhitespace) {
+            self = .character(text)
+        } else {
+            return nil
+        }
+    }
+
+    var text: String {
+        switch self {
+        case .character(let character): character
+        case .named(let key): Self.names.first { $0.1 == key }?.0 ?? ""
+        }
+    }
+
+    /// 画面に出す表記。英字は大文字、名前のあるキーは記号。
+    var label: String {
+        switch self {
+        case .character(let character): character.uppercased()
+        case .named(let key):
+            switch key {
+            case .escape: "⎋"
+            case .delete: "⌫"
+            case .enter: "↩"
+            case .tab: "⇥"
+            case .space: "␣"
+            case .leftArrow: "←"
+            case .rightArrow: "→"
+            case .upArrow: "↑"
+            case .downArrow: "↓"
+            }
+        }
+    }
+
+    /// 設定画面で選べるキー。QWERTY パネルにあるキー(シフトを除く)と Esc、矢印の順。
+    static let choices: [ShortcutKey] = {
+        QwertyKey.rows.flatMap(\.keys).compactMap(\.shortcutKey)
+            + [.named(.escape), .named(.leftArrow), .named(.rightArrow), .named(.upArrow), .named(.downArrow)]
+    }()
+}
+
+extension QwertyKey {
+    /// ショートカットとして設定するときのキー。シフトは修飾キーなので対象外。
+    var shortcutKey: ShortcutKey? {
+        switch self {
+        case .character(let base, _): .character(base)
+        case .delete: .named(.delete)
+        case .enter: .named(.enter)
+        case .space: .named(.space)
+        case .tab: .named(.tab)
+        case .shift: nil
+        }
+    }
+}
+
+/// 設定済みのショートカット。修飾キーの組み合わせは順序なしで等価に扱う。
 struct Shortcut: Hashable {
     let modifiers: Set<Modifier>
-    let key: String
+    let key: ShortcutKey
 
-    /// 「command+shift+4」の形から作る。
+    init(modifiers: Set<Modifier>, key: ShortcutKey) {
+        self.modifiers = modifiers
+        self.key = key
+    }
+
+    /// 「command+shift+4」「command+escape」の形から作る。修飾キーのないものは作らない。
     init?(_ text: String) {
-        let parts = text.lowercased().split(separator: "+").map(String.init)
-        guard let key = parts.last, key.count == 1, parts.count >= 2 else { return nil }
+        let parts = text.lowercased().split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 2, let last = parts.last, let key = ShortcutKey(text: last) else { return nil }
         let modifiers = parts.dropLast().map(Modifier.init(name:))
         guard !modifiers.contains(nil) else { return nil }
         self.modifiers = Set(modifiers.compactMap { $0 })
         self.key = key
+    }
+
+    /// 設定ファイルの書き方。修飾キーは command、shift、option、control の順。
+    var text: String {
+        (Modifier.allCases.filter(modifiers.contains).map(\.name) + [key.text]).joined(separator: "+")
+    }
+
+    /// 「⌘C」の形の表記。修飾キーは macOS のメニューと同じ ⌃⌥⇧⌘ の順。
+    var label: String {
+        Modifier.menuOrder.filter(modifiers.contains).map(\.symbol).joined() + key.label
     }
 
     static let defaults = [
@@ -64,10 +161,15 @@ struct Shortcut: Hashable {
     ]
 }
 
-/// ショートカットの設定ファイル。利用者が編集し、メニューから読み直す。
+/// ショートカットの設定ファイル。設定画面から編集する。
 enum ShortcutStore {
     private struct File: Codable {
         var shortcuts: [String]
+    }
+
+    enum AddError: Error, Equatable {
+        case noModifier
+        case duplicate
     }
 
     static var defaultURL: URL {
@@ -78,7 +180,7 @@ enum ShortcutStore {
     /// ファイルがなければ初期設定で作る。読めない行は飛ばす。ファイルが壊れていれば初期設定を使い、上書きはしない。
     static func load(from url: URL) -> [Shortcut] {
         if !FileManager.default.fileExists(atPath: url.path) {
-            writeDefaults(to: url)
+            try? save(parse(Shortcut.defaults), to: url)
         }
         do {
             let file = try JSONDecoder().decode(File.self, from: Data(contentsOf: url))
@@ -89,25 +191,33 @@ enum ShortcutStore {
         }
     }
 
+    /// 読めない行と、前にあるものと重なる行は飛ばす。
     static func parse(_ texts: [String]) -> [Shortcut] {
-        texts.compactMap { text in
-            let shortcut = Shortcut(text)
-            if shortcut == nil {
+        var result: [Shortcut] = []
+        for text in texts {
+            guard let shortcut = Shortcut(text) else {
                 NSLog("ショートカットの書き方が違います: %@", text)
+                continue
             }
-            return shortcut
+            if !result.contains(shortcut) {
+                result.append(shortcut)
+            }
         }
+        return result
     }
 
-    private static func writeDefaults(to url: URL) {
+    static func save(_ shortcuts: [Shortcut], to url: URL) throws {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted]
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try encoder.encode(File(shortcuts: Shortcut.defaults)).write(to: url, options: .atomic)
-        } catch {
-            NSLog("ショートカットの設定を作れません: %@", String(describing: error))
-        }
+        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try encoder.encode(File(shortcuts: shortcuts.map(\.text))).write(to: url, options: .atomic)
+    }
+
+    /// 追加できないなら理由を返す。修飾キーの組み合わせは順序なしで同じとみなす。
+    static func problem(adding shortcut: Shortcut, to list: [Shortcut]) -> AddError? {
+        if shortcut.modifiers.isEmpty { return .noModifier }
+        if list.contains(shortcut) { return .duplicate }
+        return nil
     }
 }
 
@@ -135,7 +245,7 @@ struct ShortcutRadial {
 
         var label: String {
             switch kind {
-            case .key(let shortcut): shortcut.key.uppercased()
+            case .key(let shortcut): shortcut.key.label
             case .modifier(let modifier): modifier.symbol
             }
         }

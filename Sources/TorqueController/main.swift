@@ -5,7 +5,7 @@ let app = NSApplication.shared
 if SingleInstance.isDuplicateOfRunningProcess() {
     exit(0)
 }
-let delegate = AppDelegate()
+let delegate = AppDelegate(model: SettingsModel(store: PanelSettings(defaults: .standard)))
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()

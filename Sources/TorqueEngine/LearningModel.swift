@@ -20,6 +20,9 @@ public struct LearningModel: Codable, Sendable {
             .appendingPathComponent("Library/Application Support/TorqueController/learning.json")
     }
 
+    /// 記録している「読み・表記」の組の数。
+    public var entryCount: Int { records.count }
+
     public mutating func record(reading: String, surface: String, at date: Date = Date()) {
         var record = records[Self.key(reading, surface)] ?? Record(count: 0, lastUsed: date)
         record.count += 1

@@ -77,6 +77,8 @@ final class FlickPanel {
 
     private var converter: Converter?
     private let learningURL: URL
+    /// 学習を記録したとき、または消したとき。
+    var onLearningChanged: (() -> Void)?
     let overlayPanel: FloatingPanel
     private let overlayView = CandidateOverlayView()
     /// 変換中の状態。変換していないときは nil。
@@ -590,6 +592,20 @@ final class FlickPanel {
         } catch {
             NSLog("学習を保存できません: %@", String(describing: error))
         }
+        onLearningChanged?()
+    }
+
+    /// 学習の件数。辞書を読めず変換がないときは、ファイルから数える。
+    var learningCount: Int {
+        if let converter { return converter.learning.entryCount }
+        return (try? LearningModel.load(from: learningURL))?.entryCount ?? 0
+    }
+
+    /// 学習を全て消す。変換中なら、その変換の順位には次の変換から効く。
+    func clearLearning() throws {
+        converter?.learning = LearningModel()
+        try LearningModel().save(to: learningURL)
+        onLearningChanged?()
     }
 
     private func compositionClicked() {

@@ -11,7 +11,7 @@ private func shortcuts(_ texts: String...) -> [Shortcut] {
     let second = try #require(Shortcut("Shift+CMD+4"))
     #expect(first == second)
     #expect(first.modifiers == [.command, .shift])
-    #expect(first.key == "4")
+    #expect(first.key == .character("4"))
 }
 
 @Test func rejectsInvalidShortcuts() {
@@ -161,7 +161,7 @@ func farOutsideTheCircleStillSelectsByDirection(offset: CGVector) {
     qwerty.update(modifiers: [.shift], highlighted: [])
     #expect(qwerty.displayed(base: "a", shifted: "A") == "A")
     #expect(qwerty.displayed(base: "4", shifted: "$") == "$")
-    qwerty.update(modifiers: [.command, .shift], highlighted: ["4"])
+    qwerty.update(modifiers: [.command, .shift], highlighted: [.character("4")])
     #expect(qwerty.displayed(base: "4", shifted: "$") == "4")
 }
 

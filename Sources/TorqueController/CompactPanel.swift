@@ -373,7 +373,7 @@ final class CompactPanel {
             break
         case .path(let path):
             if case .key(let shortcut)? = path.last?.kind {
-                TextSender.send(character: shortcut.key, modifiers: shortcut.modifiers)
+                TextSender.send(shortcut)
             }
         }
         self.radial = nil

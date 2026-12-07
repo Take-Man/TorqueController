@@ -17,22 +17,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private static let keyboardGap = Theme.Space.panelGap
     private static let qwertyLift = Theme.Space.qwertyLift
-    private var flickPanel: FlickPanel?
-    private var compactPanel: CompactPanel?
+    private(set) var flickPanel: FlickPanel?
+    private(set) var compactPanel: CompactPanel?
     private var permissionTimer: Timer?
-    private let focusMonitor = FocusMonitor()
-    private var focusPolicy = FocusPolicy()
-    private static let autoShowKey = "flickAutoShow"
-    private static let autoHideKey = "flickAutoHide"
-    private static let electronKey = "enableElectronApps"
+    let focusMonitor = FocusMonitor()
+    private(set) var focusPolicy = FocusPolicy()
     private var isDictionaryLoaded = false
-    private let settings: PanelSettings
-    private let cornerMonitor = CornerMonitor()
+    let model: SettingsModel
+    private var settings: PanelSettings { model.store }
+    let cornerMonitor = CornerMonitor()
     private var arePanelsVisible = true
+    private lazy var settingsWindow = SettingsWindowController(model: model)
 
-    init(settings: PanelSettings = PanelSettings(defaults: .standard)) {
-        self.settings = settings
+    init(model: SettingsModel) {
+        self.model = model
         super.init()
+        model.onChange = { [weak self] change in self?.apply(change) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -42,26 +42,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
         FloatingPanel.onRightClick = { [weak self] event, view in self?.showAppMenu(event, in: view) }
 
-        focusPolicy.autoShow = UserDefaults.standard.object(forKey: Self.autoShowKey) as? Bool ?? true
-        focusPolicy.autoHide = UserDefaults.standard.bool(forKey: Self.autoHideKey)
+        setUpPanels(converter: loadConverter(), learningURL: LearningModel.defaultURL)
+        cornerMonitor.onTrigger = { [weak self] in self?.togglePanels() }
+        cornerMonitor.start()
+        noticeHotCornerConflictOnce()
+
+        focusMonitor.onObserve = { [weak self] kind, elementChanged in
+            guard let self, self.focusPolicy.observe(kind: kind, elementChanged: elementChanged) else { return }
+            self.applyFocusPolicy()
+        }
+        focusMonitor.start()
+
+        // 未許可なら、初回だけ macOS の許可ダイアログを出す
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        refreshPermissionState()
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                (NSApp.delegate as? AppDelegate)?.refreshPermissionState()
+            }
+        }
+    }
+
+    /// パネルを作り、保存した設定を反映して出す。監視はまだ始めない。
+    func setUpPanels(converter: Converter?, learningURL: URL) {
+        focusPolicy.autoShow = model.flickAutoShow
+        focusPolicy.autoHide = model.flickAutoHide
 
         let origin = FlickPanel.initialOrigin()
         let flickPanel = FlickPanel(
             origin: NSPoint(x: origin.x + CompactPanel.width + Self.keyboardGap, y: origin.y),
-            converter: loadConverter(),
-            learningURL: LearningModel.defaultURL
+            converter: converter,
+            learningURL: learningURL
         )
         flickPanel.onMoved = { [weak self] origin in self?.settings.setOrigin(origin, of: .flick) }
         flickPanel.onGripClicked = { [weak self] view in self?.showPanelMenu(for: .flick, from: view) }
         flickPanel.constrain = { [weak self] origin in self?.constrained(origin, of: .flick) ?? origin }
-        flickPanel.mirrorsCandidates = settings.mirrorsCandidates
+        flickPanel.mirrorsCandidates = model.mirrorsCandidates
+        flickPanel.onLearningChanged = { [weak self] in self?.model.refreshLearningCount() }
         flickPanel.show()
         self.flickPanel = flickPanel
+        model.countLearning = { [weak flickPanel] in flickPanel?.learningCount ?? 0 }
+        model.eraseLearning = { [weak flickPanel] in try flickPanel?.clearLearning() }
+        model.refreshLearningCount()
 
         let compactPanel = CompactPanel(
             origin: origin,
             qwertyOrigin: NSPoint(x: origin.x, y: origin.y + FlickPanel.panelHeight + Self.qwertyLift),
-            shortcuts: ShortcutStore.load(from: ShortcutStore.defaultURL)
+            shortcuts: model.shortcuts
         )
         compactPanel.onToggleFlick = { [weak self] in
             self?.focusPolicy.userToggledFlick()
@@ -77,27 +105,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyRipples()
         applyFocusPolicy()
 
-        cornerMonitor.corners = settings.corners
-        cornerMonitor.dwellDuration = settings.dwell
-        cornerMonitor.onTrigger = { [weak self] in self?.togglePanels() }
-        cornerMonitor.start()
-        noticeHotCornerConflictOnce()
+        cornerMonitor.corners = model.corners
+        cornerMonitor.dwellDuration = model.dwell
+        focusMonitor.enablesElectronApps = model.enablesElectronApps
+    }
 
-        focusMonitor.onObserve = { [weak self] kind, elementChanged in
-            guard let self, self.focusPolicy.observe(kind: kind, elementChanged: elementChanged) else { return }
-            self.applyFocusPolicy()
-        }
-        focusMonitor.enablesElectronApps = UserDefaults.standard.object(forKey: Self.electronKey) as? Bool ?? true
-        focusMonitor.start()
-
-        // 未許可なら、初回だけ macOS の許可ダイアログを出す
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-        refreshPermissionState()
-        permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
-            MainActor.assumeIsolated {
-                (NSApp.delegate as? AppDelegate)?.refreshPermissionState()
-            }
+    /// 設定の変更をパネルに反映する。
+    private func apply(_ change: SettingsModel.Change) {
+        switch change {
+        case .corners: cornerMonitor.corners = model.corners
+        case .dwell: cornerMonitor.dwellDuration = model.dwell
+        case .layout: applyLayout()
+        case .opacity: applyOpacity()
+        case .ripples: applyRipples()
+        case .focusPolicy:
+            focusPolicy.autoShow = model.flickAutoShow
+            focusPolicy.autoHide = model.flickAutoHide
+        case .electronApps: focusMonitor.enablesElectronApps = model.enablesElectronApps
+        case .mirrorsCandidates: flickPanel?.mirrorsCandidates = model.mirrorsCandidates
+        case .shortcuts: compactPanel?.setShortcuts(model.shortcuts)
         }
     }
 
@@ -117,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let screens = NSScreen.screens.map(\.frame)
 
         func origin(_ panel: PanelID, size: NSSize, fallback: NSPoint) -> NSPoint {
-            let scale = settings.scale(of: panel)
+            let scale = model.scale(of: panel)
             var result = fallback
             if let saved = settings.origin(of: panel) {
                 let frame = NSRect(origin: saved, size: NSSize(width: size.width * scale, height: size.height * scale))
@@ -128,8 +154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return constrained(result, of: panel)
         }
 
-        let compactScale = settings.scale(of: .compact)
-        let flickScale = settings.scale(of: .flick)
+        let compactScale = model.scale(of: .compact)
+        let flickScale = model.scale(of: .flick)
         let compactOrigin = origin(.compact, size: NSSize(width: CompactPanel.width, height: CompactPanel.height), fallback: base)
         compactPanel.setPlacement(origin: compactOrigin, scale: compactScale)
 
@@ -146,13 +172,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             size: compactPanel.qwertyLogicalSize,
             fallback: NSPoint(x: compactOrigin.x, y: top + Self.qwertyLift * flickScale)
         )
-        compactPanel.setQwertyPlacement(origin: qwertyOrigin, scale: settings.scale(of: .qwerty))
+        compactPanel.setQwertyPlacement(origin: qwertyOrigin, scale: model.scale(of: .qwerty))
     }
 
     /// 設定が有効なら、パネルとガイドが画面に収まる位置に直す。
     private func constrained(_ origin: NSPoint, of panel: PanelID) -> NSPoint {
-        guard settings.keepsInScreen, let compactPanel, let flickPanel else { return origin }
-        let scale = settings.scale(of: panel)
+        guard model.keepsInScreen, let compactPanel, let flickPanel else { return origin }
+        let scale = model.scale(of: panel)
         let logical: CGRect
         switch panel {
         case .compact: logical = compactPanel.logicalExtent
@@ -167,14 +193,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func applyOpacity() {
-        compactPanel?.setOpacity(settings.opacity(of: .compact))
-        compactPanel?.qwerty.setOpacity(settings.opacity(of: .qwerty))
-        flickPanel?.setOpacity(settings.opacity(of: .flick))
+        compactPanel?.setOpacity(model.opacity(of: .compact))
+        compactPanel?.qwerty.setOpacity(model.opacity(of: .qwerty))
+        flickPanel?.setOpacity(model.opacity(of: .flick))
     }
 
     private func applyRipples() {
-        compactPanel?.setRipplesEnabled(settings.ripples)
-        flickPanel?.setRipplesEnabled(settings.ripples)
+        compactPanel?.setRipplesEnabled(model.ripples)
+        flickPanel?.setRipplesEnabled(model.ripples)
     }
 
     private func showPanelMenu(for panel: PanelID, from view: NSView) {
@@ -204,25 +230,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func makeScaleItem(_ title: String, for panel: PanelID) -> NSMenuItem {
         makeSubmenu(title, PanelSettings.scaleChoices.map { value in
-            (Self.percent(value), PanelChoice(panel: panel, value: value), settings.scale(of: panel) == value)
+            (Self.percent(value), PanelChoice(panel: panel, value: value), model.scale(of: panel) == value)
         }, action: #selector(selectScale(_:)))
     }
 
     private func makeOpacityItem(_ title: String, for panel: PanelID) -> NSMenuItem {
         makeSubmenu(title, PanelSettings.opacityChoices.map { value in
-            (Self.percent(value), PanelChoice(panel: panel, value: value), settings.opacity(of: panel) == value)
+            (Self.percent(value), PanelChoice(panel: panel, value: value), model.opacity(of: panel) == value)
         }, action: #selector(selectOpacity(_:)))
-    }
-
-    /// パネルごとの項目を、1つの階層にまとめる。
-    private func makePerPanelItem(_ title: String, _ makeItem: (String, PanelID) -> NSMenuItem) -> NSMenuItem {
-        let submenu = NSMenu()
-        for (panel, name) in [(PanelID.compact, "コンパクト"), (.flick, "フリック"), (.qwerty, "QWERTY")] {
-            submenu.addItem(makeItem(name, panel))
-        }
-        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        parent.submenu = submenu
-        return parent
     }
 
     private static func percent(_ value: CGFloat) -> String {
@@ -241,12 +256,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.hotCornerNoticeShown = true
         let dock = UserDefaults(suiteName: "com.apple.dock")
         // 値が 1 以下なら、その隅に動作は割り当てられていない
-        let conflicts = settings.corners.filter { (dock?.integer(forKey: $0.hotCornerKey) ?? 0) > 1 }
+        let conflicts = model.corners.filter { (dock?.integer(forKey: $0.hotCornerKey) ?? 0) > 1 }
         guard !conflicts.isEmpty else { return }
         let alert = NSAlert()
         alert.messageText = "ホットコーナーと重なっています"
         let names = conflicts.map(\.label).joined(separator: "、")
-        alert.informativeText = "\(names)の隅には macOS のホットコーナーが設定されています。隅にカーソルを置くと両方が反応します。TorqueController のメニューの「切り替える隅」か、システム設定のホットコーナーで、別の隅に変えてください。"
+        alert.informativeText = "\(names)の隅には macOS のホットコーナーが設定されています。隅にカーソルを置くと両方が反応します。TorqueController の設定の「一般」か、システム設定のホットコーナーで、別の隅に変えてください。"
         NSApp.activate()
         alert.runModal()
     }
@@ -286,34 +301,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(.separator())
         }
 
-        menu.addItem(.sectionHeader(title: "全パネル"))
         addActionItem(to: menu, arePanelsVisible ? "全パネルを隠す" : "全パネルを表示", #selector(togglePanelsFromMenu))
-        menu.addItem(makeSubmenu("切り替える隅", ScreenCorner.allCases.map { corner in
-            (corner.label, corner.rawValue, settings.corners.contains(corner))
-        }, action: #selector(toggleCorner(_:))))
-        menu.addItem(makeSubmenu("隅に置く時間", PanelSettings.dwellChoices.map { value in
-            ("\(value) 秒", value, settings.dwell == value)
-        }, action: #selector(selectDwell(_:))))
+        addActionItem(to: menu, "波紋", #selector(toggleRipples)).state = model.ripples ? .on : .off
         menu.addItem(.separator())
-
-        menu.addItem(.sectionHeader(title: "配置と外観"))
-        menu.addItem(makePerPanelItem("不透明度", makeOpacityItem(_:for:)))
-        menu.addItem(makePerPanelItem("倍率", makeScaleItem(_:for:)))
-        addActionItem(to: menu, "波紋", #selector(toggleRipples)).state = settings.ripples ? .on : .off
-        addActionItem(to: menu, "画面内に収める", #selector(toggleKeepsInScreen)).state = settings.keepsInScreen ? .on : .off
-        addActionItem(to: menu, "位置を初期に戻す", #selector(resetPositions))
-        menu.addItem(.separator())
-
-        menu.addItem(.sectionHeader(title: "フリックパネル"))
-        addActionItem(to: menu, "自動で表示", #selector(toggleAutoShow)).state = focusPolicy.autoShow ? .on : .off
-        addActionItem(to: menu, "自動で隠す", #selector(toggleAutoHide)).state = focusPolicy.autoHide ? .on : .off
-        addActionItem(to: menu, "Electron アプリも判定", #selector(toggleElectronApps)).state = focusMonitor.enablesElectronApps ? .on : .off
-        addActionItem(to: menu, "隠れる候補を左右反転", #selector(toggleMirrorsCandidates)).state = settings.mirrorsCandidates ? .on : .off
-        menu.addItem(.separator())
-
-        menu.addItem(.sectionHeader(title: "ショートカット"))
-        addActionItem(to: menu, "設定を開く…", #selector(openShortcutSettings))
-        addActionItem(to: menu, "設定を読み直す", #selector(reloadShortcutSettings))
+        addActionItem(to: menu, "設定…", #selector(openSettings))
         menu.addItem(.separator())
 
         let quit = NSMenuItem(title: "TorqueController を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
@@ -347,80 +338,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         togglePanels()
     }
 
-    @objc private func toggleCorner(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String, let corner = ScreenCorner(rawValue: name) else { return }
-        var corners = settings.corners
-        if corners.contains(corner) {
-            corners.remove(corner)
-        } else {
-            corners.insert(corner)
-        }
-        settings.corners = corners
-        cornerMonitor.corners = corners
-    }
-
-    @objc private func selectDwell(_ sender: NSMenuItem) {
-        guard let value = sender.representedObject as? TimeInterval else { return }
-        settings.dwell = value
-        cornerMonitor.dwellDuration = value
-    }
-
     @objc private func selectScale(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? PanelChoice else { return }
-        settings.setScale(choice.value, of: choice.panel)
-        applyLayout()
+        model.setScale(choice.value, of: choice.panel)
     }
 
     @objc private func selectOpacity(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? PanelChoice else { return }
-        settings.setOpacity(choice.value, of: choice.panel)
-        applyOpacity()
+        model.setOpacity(choice.value, of: choice.panel)
     }
 
     @objc private func toggleRipples() {
-        settings.ripples.toggle()
-        applyRipples()
+        model.ripples.toggle()
     }
 
-    @objc private func toggleKeepsInScreen() {
-        settings.keepsInScreen.toggle()
-        applyLayout()
-    }
-
-    @objc private func toggleMirrorsCandidates() {
-        settings.mirrorsCandidates.toggle()
-        flickPanel?.mirrorsCandidates = settings.mirrorsCandidates
-    }
-
-    @objc private func resetPositions() {
-        for panel in PanelID.allCases {
-            settings.setOrigin(nil, of: panel)
-        }
-        applyLayout()
-    }
-
-    @objc private func toggleAutoShow() {
-        focusPolicy.autoShow.toggle()
-        UserDefaults.standard.set(focusPolicy.autoShow, forKey: Self.autoShowKey)
-    }
-
-    @objc private func toggleAutoHide() {
-        focusPolicy.autoHide.toggle()
-        UserDefaults.standard.set(focusPolicy.autoHide, forKey: Self.autoHideKey)
-    }
-
-    @objc private func toggleElectronApps() {
-        focusMonitor.enablesElectronApps.toggle()
-        UserDefaults.standard.set(focusMonitor.enablesElectronApps, forKey: Self.electronKey)
-    }
-
-    @objc private func openShortcutSettings() {
-        _ = ShortcutStore.load(from: ShortcutStore.defaultURL)
-        NSWorkspace.shared.open(ShortcutStore.defaultURL)
-    }
-
-    @objc private func reloadShortcutSettings() {
-        compactPanel?.setShortcuts(ShortcutStore.load(from: ShortcutStore.defaultURL))
+    @objc func openSettings() {
+        model.refreshLoginStatus()
+        model.refreshLearningCount()
+        settingsWindow.show()
     }
 
     private func addInfoItem(to menu: NSMenu, _ title: String) {

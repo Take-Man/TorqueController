@@ -63,7 +63,7 @@ final class QwertyPanel {
     /// スマートフォンと同じく、1回で次の1文字だけ、連続2回で固定(CapsLock)。
     private var shift = LatchState.off
     private var modifiers: Set<Modifier> = []
-    private var highlighted: Set<String> = []
+    private var highlighted: Set<ShortcutKey> = []
 
     /// origin はパネルの左下。
     init(origin: NSPoint) {
@@ -142,7 +142,7 @@ final class QwertyPanel {
     }
 
     /// 選択中の修飾キーと、ハイライトするキーを設定する。
-    func update(modifiers: Set<Modifier>, highlighted: Set<String>) {
+    func update(modifiers: Set<Modifier>, highlighted: Set<ShortcutKey>) {
         self.modifiers = modifiers
         self.highlighted = highlighted
         refresh()
@@ -178,10 +178,10 @@ final class QwertyPanel {
 
     private func refresh() {
         for (key, view) in keyViews {
+            view.isMarked = key.shortcutKey.map(highlighted.contains) ?? false
             switch key {
             case .character(let base, let shifted):
                 view.label = displayed(base: base, shifted: shifted)
-                view.isMarked = highlighted.contains(base)
             case .delete:
                 view.symbolName = "delete.left"
             case .enter:

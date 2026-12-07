@@ -258,7 +258,6 @@ private struct ShortcutSettingsView: View {
                     }
                     .buttonStyle(.borderless)
                 }
-                .onMove { model.moveShortcuts(from: $0, to: $1) }
             } header: {
                 HStack {
                     Text("設定済み")

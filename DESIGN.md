@@ -167,7 +167,7 @@ AI(Claude)が次回以降のチャットや Claude Code で読み込む前提で
 - 起動時に tccd が「Hardened Runtime では kTCCServiceAppleEvents に com.apple.security.automation.apple-events が要る」と記録する。TorqueController には Apple Events を送るコードがなく、同じ記録は無関係の Hardened Runtime のアプリ(Adobe の Finder 拡張)でも出ていた。起動時の appleeventsd への接続での身元の確認の記録で、実害はないと判断した(推測)。
 - 同じ指定要件なら置き場所は問わない: /Applications の .app で許可したあと、.build/app の開発版も Allowed になった(2026-12-07)。
 - codesign は、キーチェーン検索リストにある証明書しか使えない(確認済み)。
-- v0.2 から v0.3 への入れ替え(2026-12-07、開発者のアカウントで確認): 入れ替え前の v0.2 は Allowed。隔離属性を付けた .dmg から v0.3 をコピーして起動すると、tccd は「既存の指定要件に一致しない」(登録済みの要件は certificate leaf = H"9ba95b76…"、v0.3 は Developer ID の要件)と記録し、アクセシビリティは許可されない(authValue=0)。システム設定のリストには古い TorqueController の項目が残る(tccd の記録から。画面のスイッチの見た目は記録していない)。利用者がリストから − で消し(TCC の Delete の記録)、+ で追加してオンにすると(Modify の記録)、使えるようになった。スイッチのオフ・オンだけで直るかは試していない。v0.3 から後の、同じ証明書での入れ替えで許可が残ることは、指定要件が同じなのでそうなるはず(推測、v0.2 までの自己署名での確認と同じ仕組み)。
+- v0.2 から v0.3 への入れ替え(2026-12-07、開発者のアカウントで確認): 入れ替え前の v0.2 は Allowed。隔離属性を付けた .dmg から v0.3 をコピーして起動すると、tccd は「既存の指定要件に一致しない」(登録済みの要件は certificate leaf = H"9ba95b76…"、v0.3 は Developer ID の要件)と記録し、アクセシビリティは許可されない(authValue=0)。システム設定のリストには古い TorqueController の項目が残る(tccd の記録から。画面のスイッチの見た目は記録していない)。利用者がリストから − で消し(TCC の Delete の記録)、+ で追加してオンにすると(Modify の記録)、使えるようになった。スイッチのオフ・オンだけで直るかは試していない。同じ Developer ID の署名どうしの入れ替えでは許可が残った(2026-12-07、最初に公証した 0.3 のビルドを、中身の違う最終のビルドに入れ替えて起動し、tccd の判定が Allowed)。
 
 ## 配布
 - 範囲(2026-12-07 に改める): GitHub Releases でのオープンベータ公開。Developer ID で署名し、Apple の公証を受ける。以前は「知人数人に自己署名のまま直接渡す」範囲だった(2026-11-02 決定、v0.1 と v0.2)。
@@ -181,6 +181,7 @@ AI(Claude)が次回以降のチャットや Claude Code で読み込む前提で
 - 対応: macOS 15 以降、Apple シリコンと Intel(実行ファイルは x86_64 と arm64 の Universal。「Universal ビルド」)。案内にも書いた。
 - 案内は受け取った人がターミナルを使わない前提で書く。テキストエディットのダークで読めることを確認した(v0.2)。
 - Gatekeeper(v0.3、開発者のアカウントで、ダウンロードを模して .dmg に隔離属性を付けて確認): .dmg も .app も spctl で accepted、source は Notarized Developer ID、origin は Developer ID Application。.dmg からコピーした .app を開くと、「インターネットからダウンロードされたアプリ」の確認(syspolicyd の Prompt shown)が1回だけ出て、開くと承認済みになる。「このまま開く」は要らない。ditto でコピーした .app は、Finder で移動したものと違い App Translocation で別の場所から起動された(許可の判定には影響しなかった)。
+- 公開後の確認(2026-12-07、開発者のアカウント): /releases/latest/download/TorqueController.dmg から curl で取得したものは、手元で作った .dmg とバイト単位で同じ。隔離属性を付けて spctl で .dmg と中の .app が accepted、中の .app の stapler validate が通る。/Applications にコピーして開くと、syspolicyd の判定は 0(通過)で、「インターネットからダウンロードされたアプリ」の確認だけが出て、承認すると起動した。新しいユーザーアカウントでは確かめていない。
 - 推測: UserDefaults は plist を消しても cfprefsd の記憶に残り得るので、案内では再起動を求めている。アンインストールの手順は実行して確かめていない。
 
 ## Universal ビルド

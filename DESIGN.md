@@ -171,10 +171,11 @@ AI(Claude)が次回以降のチャットや Claude Code で読み込む前提で
 
 ## 配布
 - 範囲(2026-12-07 に改める): GitHub Releases でのオープンベータ公開。Developer ID で署名し、Apple の公証を受ける。以前は「知人数人に自己署名のまま直接渡す」範囲だった(2026-11-02 決定、v0.1 と v0.2)。
-- .dmg: scripts/build-dmg.sh が .build/TorqueController-<CFBundleShortVersionString>.dmg を作る。中身は .app、/Applications へのリンク、案内(App/ReadMe-ja.html を textutil で変換した「はじめにお読みください.rtf」)。形式は ULMO(LZMA)。0.1(ビルド 3)は 15.4 MB、0.2(ビルド 5)は 15.6 MB。作るたびに少し変わる。Finder の窓の配置や背景は作っていない。
+- .dmg: scripts/build-dmg.sh が .build/TorqueController-<CFBundleShortVersionString>.dmg を作る。中身は .app、/Applications へのリンク、案内(App/ReadMe-ja.html を textutil で変換した「はじめにお読みください.rtf」)。形式は ULMO(LZMA)。0.1(ビルド 3)は 15.4 MB、0.2(ビルド 5)は 15.6 MB、0.3(ビルド 6、Universal)は 16.2 MB(16,171,718 バイト)。作るたびに少し変わる。Finder の窓の配置や背景は作っていない。
 - 公証の流れ: 公証の認証情報はキーチェーンのプロファイル torque-notary(AirController 用の airctl-notary とは別)。先に .app を zip で公証に出してチケットを貼り、その .app で .dmg を作って Developer ID で署名し、.dmg も公証に出してチケットを貼る。通らなければ notarytool log でログを .build/notary/ に取得して止まる。
 - 公証を2回にした理由(確認済み): .dmg だけを公証に出して後から .build/app の .app にチケットを貼る形では、.dmg の中の .app にはチケットがなく、syspolicy_check distribution が「Notary Ticket Missing」(Fatal)を出した。spctl はオンラインの照会で accepted になる。中の .app にチケットがあれば、オフラインでも開けるはず(推測)。
-- 公証の待ち時間: 2026-12-07 の初回の .dmg の提出は約40分かかった(Apple 側の待ち)。
+- 公証の待ち時間: 2026-12-07 の初回の .dmg の提出は約40分かかった(Apple 側の待ち)。同じ日の2回目(.app と .dmg)は、ビルドを含めて数分で終わった。
+- 確認済み(v0.3 の最終版、2026-12-07): .app と .dmg の公証が Accepted、両方と .dmg の中の .app で stapler validate が通る、spctl で accepted(Notarized Developer ID)、syspolicy_check distribution が「全ての配布前の検査に通った」。
 - 版: 渡すたびに CFBundleVersion を上げる。0.1 はビルド 3(ビルド 4 は入れ替えの確認に使った)。0.2(ビルド 5、2026-11-12)でカーソル操作への修飾キーを足した。0.3(ビルド 6、2026-12-07)で設定画面、Universal、Developer ID の署名と公証。
 - 渡し方: GitHub(Take-Man/TorqueController)の Releases に、版を問わず TorqueController.dmg の名前で添付し、プレリリースにせず latest にする。LP は https://github.com/Take-Man/TorqueController/releases/latest/download/TorqueController.dmg を指している。
 - 対応: macOS 15 以降、Apple シリコンと Intel(実行ファイルは x86_64 と arm64 の Universal。「Universal ビルド」)。案内にも書いた。
